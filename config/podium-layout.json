@@ -1,0 +1,7 @@
+[
+  { "x": 0.57, "y": 0.21, "feetX": 0.57, "feetY": 0.85, "inviteY": 0.43, "platformWidth": 0.16 },
+  { "x": 0.43, "y": 0.27, "feetX": 0.43, "feetY": 0.8, "inviteY": 0.45, "platformWidth": 0.14 },
+  { "x": 0.71, "y": 0.27, "feetX": 0.71, "feetY": 0.8, "inviteY": 0.45, "platformWidth": 0.14 },
+  { "x": 0.32, "y": 0.31, "feetX": 0.32, "feetY": 0.75, "inviteY": 0.47, "platformWidth": 0.12 },
+  { "x": 0.82, "y": 0.31, "feetX": 0.82, "feetY": 0.75, "inviteY": 0.47, "platformWidth": 0.12 }
+]
