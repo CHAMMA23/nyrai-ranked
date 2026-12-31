@@ -26,6 +26,8 @@ local cfg = {
     pistolName = hopoutsShared.pistolName or 'WEAPON_NVMCOMBATPISTOL',
     rifleName = hopoutsShared.rifleName or 'WEAPON_NVMCARBINERIFLE',
     meleeName = hopoutsShared.meleeName or 'WEAPON_NVMSTONEHATCHET',
+    smokeName = hopoutsShared.smokeGrenadeName or 'WEAPON_SMOKEGRENADENVM',
+    smokeCount = hopoutsShared.smokeGrenadeCount or 1,
     pistolOnlyRounds = hopoutsShared.pistolOnlyRounds or { 1, 6 },
     teammateColors = hopoutsShared.teammateColors or { 'Green', 'Blue', 'Purple', 'Orange', 'Pink' },
     countdownMsec = 3800,
@@ -264,8 +266,12 @@ function Ranked.StartRound(match)
     match.roundReady = {}
     clearVehicles(match)
 
-    if match.currentRound == cfg.switchAfterRound + 1 then
+    if match.currentRound == cfg.switchAfterRound + 1 and not match.sidesSwitched then
+        match.sidesSwitched = true
         match.sides.Red, match.sides.Blue = match.sides.Blue, match.sides.Red
+        each(match, function(p)
+            TriggerClientEvent('uis:notify', p.source, { type = 'inform', text = 'Switching sides!' })
+        end)
     end
 
     local mapData = match.mapData
@@ -308,19 +314,17 @@ function Ranked.StartRound(match)
             local list = side and side.players or { SPAWN_COORDS }
             local coords = list[((slot[p.team] - 1) % #list) + 1]
             resetPlayerState(p.source, true)
-            local ped = GetPlayerPed(p.source)
-            if DoesEntityExist(ped) then
-                SetEntityCoords(ped, coords.x, coords.y, coords.z, false, false, false, false)
-                SetEntityHeading(ped, coords.w or 0.0)
-            end
-            TriggerClientEvent('core:client:recover', p.source, 'respawn', coords)
+            -- The client revives, heals (no armour) and teleports itself in hopouts:initRound.
+            -- A second teleport from 'core:client:recover' raced it and could leave the ped
+            -- frozen (running on the spot) or dead at the old spawn.
+            local loadout = { [cfg.meleeName] = 1, [cfg.pistolName] = 250 }
+            if not pistolRound then loadout[cfg.rifleName] = 250 end
+            if mapData.isHopouts then loadout[cfg.smokeName] = cfg.smokeCount end
             core:RemoveAllWeapons(p.source)
-            core:GiveWeapon(p.source, cfg.meleeName, 1)
-            core:GiveWeapon(p.source, cfg.pistolName, 250)
-            if not pistolRound then core:GiveWeapon(p.source, cfg.rifleName, 250) end
-            TriggerClientEvent('uis:equipGrantedWeapon', p.source, pistolRound and cfg.pistolName or cfg.rifleName)
-            TriggerClientEvent('hopouts:initRound', p.source, 0, match.currentRound, teamVehicles, false, mapData)
+            for name, ammo in pairs(loadout) do core:GiveWeapon(p.source, name, ammo) end
             TriggerClientEvent('hopouts:updatePlayerSpawnLocation', p.source, coords)
+            TriggerClientEvent('hopouts:initRound', p.source, 0, match.currentRound, teamVehicles, false, mapData, coords, loadout)
+            TriggerClientEvent('uis:equipGrantedWeapon', p.source, pistolRound and cfg.pistolName or cfg.rifleName)
         end
     end
 
@@ -339,16 +343,34 @@ function Ranked.OnRoundReady(src, matchId, round)
     startCountdown(match)
 end
 
+local function scoreboardEntry(p)
+    return {
+        source = p.source, userId = p.userId, name = p.name, avatar = p.avatar,
+        kills = p.kills, deaths = p.deaths, damage = math.floor(p.damage),
+        headshotPercent = p.kills > 0 and math.floor(p.headshots / p.kills * 100 + 0.5) or 0,
+        ping = online(p.source) and GetPlayerPing(p.source) or 0,
+    }
+end
+
+-- Keyed by source: the client looks players up by their server id.
 local function scoreboardList(match, team)
     local list = {}
     for _, p in ipairs(teamMembers(match, team)) do
-        list[#list + 1] = {
-            source = p.source, userId = p.userId, name = p.name, avatar = p.avatar,
-            kills = p.kills, deaths = p.deaths, damage = math.floor(p.damage),
-        }
+        list[p.source] = scoreboardEntry(p)
     end
     return list
 end
+
+-- Hold-TAB scoreboard during a live round.
+lib.callback.register('hopouts:server:getScoreboardData', function(source)
+    local match = matches[matchOfSource[source] or -1]
+    if not match then return nil end
+    local players = {}
+    for _, p in ipairs(match.players) do
+        players[p.source] = scoreboardEntry(p)
+    end
+    return { players = players, scores = { Red = match.score.Red, Blue = match.score.Blue } }
+end)
 
 function Ranked.EndRound(match, winner)
     if not match.roundActive then return end
@@ -369,8 +391,8 @@ function Ranked.EndRound(match, winner)
         mvpPlayer = mvp and { name = mvp.name, kills = mvp.round.kills, damage = math.floor(mvp.round.damage), avatar = mvp.avatar, banner = mvp.callingCard } or nil,
         initData = {
             teams = {
-                red = { score = match.score.Red, players = scoreboardList(match, 'Red') },
-                blue = { score = match.score.Blue, players = scoreboardList(match, 'Blue') },
+                Red = { score = match.score.Red, players = scoreboardList(match, 'Red') },
+                Blue = { score = match.score.Blue, players = scoreboardList(match, 'Blue') },
             },
         },
     }
@@ -973,10 +995,16 @@ RegisterNetEvent('hopouts:server:pingLocation', function(coords, vehicle)
     end)
 end)
 
-RegisterNetEvent('hopouts:server:createSmoke', function(coords, smokeId)
+RegisterNetEvent('hopouts:server:createSmoke', function(coords)
     local src = source
+    if type(coords) ~= 'vector3' and type(coords) ~= 'table' then return end
     if throttled(src, 'smoke', 3000) then return end
-    relay(src, 'hopouts:createSmoke', false, coords, smokeId)
+    local pos = vector3(tonumber(coords.x) or 0.0, tonumber(coords.y) or 0.0, tonumber(coords.z) or 0.0)
+    if #(pos - GetEntityCoords(GetPlayerPed(src))) > 100.0 then return end
+    -- Equipped smoke skin (shop key 'skin:<base>'); unknown or none means the default cloud.
+    local player = core:GetPlayer(src)
+    local skin = player and player.metadata and player.metadata['skin:' .. cfg.smokeName]
+    relay(src, 'hopouts:createSmoke', false, pos, type(skin) == 'string' and skin or nil)
 end)
 
 RegisterNetEvent('hopouts:server:victoryEmote', function(emoteIndex)
