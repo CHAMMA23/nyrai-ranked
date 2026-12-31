@@ -496,6 +496,8 @@ local defaultCombat = {
 }
 
 AddEventHandler('weaponDamageEvent', function(sender, data)
+    sender = tonumber(sender) -- FiveM passes the sender's net id as a string
+    if not sender then return end
     local match = matches[matchOfSource[sender] or -1]
     if not match then return end
     local weapon = core:GetWeaponByHash(data.weaponType)
