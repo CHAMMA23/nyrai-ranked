@@ -584,7 +584,8 @@ local function releasePlayer(match, p, rematch)
     -- Custom lobby matches hand players back to their lobby (ui resource) instead of spawn.
     if type(match.lobbyId) == 'string' and match.lobbyId:find('^lobby:') then return end
     TriggerClientEvent('uis:leftLobby', p.source)
-    TriggerClientEvent('core:client:teleportToSpawn', p.source, true)
+    -- hopouts:stopGame already revives and teleports the player to spawn; a second
+    -- teleport here raced it and could leave the player frozen.
 end
 
 function Ranked.EndMatch(match, winner, reason)
