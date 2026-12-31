@@ -38,7 +38,7 @@ local cfg = {
 Ranked.Config = cfg
 
 local TEAMS = { 'Red', 'Blue' }
-local SPAWN_COORDS = vector4(-4500.0659, -4500.1006, 1201.0615, 1.2051)
+local SPAWN_COORDS = vector4(-6200.5, -5206.3, 936.25, 0.0)
 
 local matches = {}          -- [matchId] = match
 local matchOfSource = {}    -- [src] = matchId
