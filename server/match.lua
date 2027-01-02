@@ -146,12 +146,24 @@ local function buildInitData(match)
     }
 end
 
+-- The player's equipped locker skin for a base weapon (shop decides ownership), else the base.
+local function skinFor(src, name)
+    if GetResourceState('shop') ~= 'started' then return name end
+    local ok, resolved = pcall(function() return exports.shop:ResolveWeaponSkin(src, name) end)
+    return ok and type(resolved) == 'string' and resolved or name
+end
+
+local function weaponsFor(src)
+    return skinFor(src, cfg.pistolName), skinFor(src, cfg.rifleName), skinFor(src, cfg.meleeName)
+end
+
 local function sendInit(match, p)
     local spawns = match.mapData.teamSpawns
     local side = match.sides[p.team]
     local spawn = spawns and spawns[side] and spawns[side].players[1] or SPAWN_COORDS
     TriggerClientEvent('core:client:syncNetworkTime', p.source, GetGameTimer())
-    TriggerClientEvent('hopouts:initGame', p.source, buildInitData(match), spawn, cfg.pistolName, cfg.rifleName, match.id, cfg.meleeName)
+    local pistol, rifle, melee = weaponsFor(p.source)
+    TriggerClientEvent('hopouts:initGame', p.source, buildInitData(match), spawn, pistol, rifle, match.id, melee)
 end
 
 ---------------------------------------------------------------------------
@@ -317,14 +329,15 @@ function Ranked.StartRound(match)
             -- The client revives, heals (no armour) and teleports itself in hopouts:initRound.
             -- A second teleport from 'core:client:recover' raced it and could leave the ped
             -- frozen (running on the spot) or dead at the old spawn.
-            local loadout = { [cfg.meleeName] = 1, [cfg.pistolName] = 250 }
-            if not pistolRound then loadout[cfg.rifleName] = 250 end
+            local pistol, rifle, melee = weaponsFor(p.source)
+            local loadout = { [melee] = 1, [pistol] = 250 }
+            if not pistolRound then loadout[rifle] = 250 end
             if mapData.isHopouts then loadout[cfg.smokeName] = cfg.smokeCount end
             core:RemoveAllWeapons(p.source)
             for name, ammo in pairs(loadout) do core:GiveWeapon(p.source, name, ammo) end
             TriggerClientEvent('hopouts:updatePlayerSpawnLocation', p.source, coords)
             TriggerClientEvent('hopouts:initRound', p.source, 0, match.currentRound, teamVehicles, false, mapData, coords, loadout)
-            TriggerClientEvent('uis:equipGrantedWeapon', p.source, pistolRound and cfg.pistolName or cfg.rifleName)
+            TriggerClientEvent('uis:equipGrantedWeapon', p.source, pistolRound and pistol or rifle)
         end
     end
 
@@ -517,6 +530,11 @@ local defaultCombat = {
     rifle = { damage = 27.5, headMultiplier = 1, shotSeconds = 0.135, range = 200 },
 }
 
+local typeDamage = {
+    pistol = { body = 35, head = 50 },
+    rifle = { body = 30, head = 45 },
+}
+
 AddEventHandler('weaponDamageEvent', function(sender, data)
     sender = tonumber(sender) -- FiveM passes the sender's net id as a string
     if not sender then return end
@@ -545,7 +563,9 @@ AddEventHandler('weaponDamageEvent', function(sender, data)
     if distance > (combat.range or 200) * 1.25 then return end
 
     local headshot = data.hitComponent == 20
-    local damage = math.min(200, (combat.damage or 25) * (headshot and (combat.headMultiplier or 1) or 1))
+    -- Damage is set per weapon type (body 25-45, head 45-50); weapon.combat only supplies fire rate and range.
+    local tune = typeDamage[weapon.type]
+    local damage = headshot and tune.head or tune.body
     attacker.damage = attacker.damage + damage
     attacker.round.damage = attacker.round.damage + damage
     lastHit[victimSrc] = { src = sender, at = now, headshot = headshot }
